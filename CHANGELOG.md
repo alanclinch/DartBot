@@ -5,6 +5,12 @@ COPY RESULTS. Bump `DARTBOT_VERSION` in `assets/js/cricket.js` and the
 `#version-badge` text in `games/cricket.html` together, and add an entry here.
 (Placeholder 3-digit scheme `vNNN` for now — will revisit later.)
 
+## DartBot: browser data backup and restore - 2026-10-02
+
+- Add a standalone backup and restore page for moving browser-stored player records,
+  game data and settings between Edge profiles. The backup excludes database credentials
+  and does not change Autodarts account data. Cricket gameplay and version are unchanged.
+
 ## Demolish: full manual recovery controls — 2026-09-07
 
 - Made End Turn / Next Player available throughout every live visit so play can continue when the
