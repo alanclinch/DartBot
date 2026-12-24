@@ -208,7 +208,7 @@
   background: var(--surface);
   border-left: 2px solid var(--border2);
   display: flex; flex-direction: column;
-  padding: 16px; gap: 14px; overflow: hidden;
+  padding: 16px; gap: 8px; overflow: hidden;
 }
 .panel-label {
   font-family: 'Orbitron', monospace;

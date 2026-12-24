@@ -7,7 +7,7 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚾</text></svg>">
 <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Exo+2:wght@300;400;600;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../assets/css/game.css?v=3">
-<script src="../assets/js/autodarts.js?v=3"></script>
+<script src="../assets/js/autodarts.js?v=4"></script>
 <script src="../assets/js/utils.js?v=4"></script>
 <script src="../assets/js/baseball-bots.js?v=3"></script>
 <link rel="stylesheet" href="../assets/css/baseball.css?v=9">
@@ -205,7 +205,10 @@
       <button class="end-btn" style="flex:1;font-size:11px;" onclick="autodartsReset();this.style.borderColor='var(--bb-green)';this.style.color='var(--bb-green)';setTimeout(()=>{this.style.borderColor='';this.style.color=''},700)">RESET</button>
       <button class="end-btn" style="flex:1;font-size:11px;" onclick="autodartsCalibrate();this.style.borderColor='var(--bb-blue)';this.style.color='var(--bb-blue)';setTimeout(()=>{this.style.borderColor='';this.style.color=''},700)">CALIBRATE</button>
     </div>
-    <button class="end-btn" id="next-player-btn" onclick="advanceTurn()" style="display:none;">NEXT PLAYER →</button>
+    <div style="display:flex;gap:6px;">
+      <button class="end-btn" style="flex:1;" onclick="restorePreviousTurn()">← BACK TURN</button>
+      <button class="end-btn" style="flex:1;" id="next-player-btn" onclick="finishManualTurn()">END TURN →</button>
+    </div>
     <button class="end-btn" onclick="showLog()" style="border-color:rgba(255,185,56,.6);color:var(--bb-amber);">Show Throw Log</button>
     <button class="end-btn" onclick="endGame()">End Game</button>
   </div>
@@ -238,6 +241,7 @@
 
     <div id="cpu-auto-msg" style="display:none;text-align:center;color:var(--muted);font-family:'Share Tech Mono',monospace;font-size:13px;padding:4px 0;"></div>
     <div class="win-buttons">
+      <button class="win-btn" onclick="backFromWinner()">CORRECT LAST DART</button>
       <button class="win-btn win-btn-primary" id="next-leg-btn" onclick="nextLeg()" style="font-size:18px;padding:20px;">PLAY AGAIN</button>
       <button class="win-btn" id="cpu-stop-btn" onclick="stopCpuAuto()" style="display:none;">STOP AUTO</button>
       <button class="win-btn win-btn-danger" onclick="goToMenu()">MENU</button>
@@ -274,6 +278,6 @@
   <div class="be-main" id="be-main"></div>
   <div class="be-sub" id="be-sub"></div>
 </div>
-<script src="../assets/js/baseball.js?v=7"></script>
+<script src="../assets/js/baseball.js?v=8"></script>
 </body>
 </html>

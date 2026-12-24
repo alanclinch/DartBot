@@ -14,6 +14,22 @@ const AUTODARTS_WS_PATHS = [
 ];
 
 let _ws = null, _wsIdx = 0, _wsHandler = null;
+let _boardHasDarts = false, _boardWaitingForClear = false;
+
+// Manual recovery must not replay the previous visit into the next player.
+// Track physical removal even while a game is ignoring input for correction.
+function boardInputBlocked(data) {
+  if (!data || data.type !== 'state') return false;
+  const d = data.data || {};
+  if (d.numThrows === 0 && (!d.throws || !d.throws.length)) _boardHasDarts = false;
+  else if (d.numThrows > 0 || (d.throws && d.throws.length)) _boardHasDarts = true;
+  const blocked = _boardWaitingForClear;
+  if (!_boardHasDarts) _boardWaitingForClear = false;
+  return blocked;
+}
+function holdBoardInputUntilClear() {
+  _boardWaitingForClear = _boardHasDarts;
+}
 
 function initAutodarts(messageHandler) {
   _wsHandler = messageHandler;

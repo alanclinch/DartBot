@@ -713,7 +713,7 @@
   background: var(--surface);
   border-left: 2px solid var(--border2);
   display: flex; flex-direction: column;
-  padding: 16px; gap: 16px; overflow: hidden;
+  padding: 16px; gap: 10px; overflow: hidden;
 }
 .panel-label {
   font-family: 'Orbitron', monospace;

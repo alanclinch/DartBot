@@ -57,6 +57,8 @@ let battedDarts = [];     // the batter's 3 darts this half, for the fielder to 
 let gameActive = false;
 let winnerIdx = -1;
 let stateHistory = [];
+let manualCorrectionActive = false;
+let creditedResult = null;
 let voiceEnabled = true;
 let sfxEnabled = true;
 let testMode = false;
@@ -91,7 +93,9 @@ function clearOverlays() {
   const be = document.getElementById('broadcast-event');
   if (be) be.className = '';
   const an = document.getElementById('announce');
-  if (an) an.classList.remove('show');
+  if (an) { an.classList.remove('show'); an.textContent = ''; }
+  const inningFlash = document.getElementById('inning-flash');
+  if (inningFlash) inningFlash.classList.remove('pop');
 }
 function clearAllTimers() {
   clearTurnTimers();
@@ -262,6 +266,7 @@ function savedRPI(s) {
   return s && s.innings > 0 ? (s.runs / s.innings).toFixed(1) : '—';
 }
 function savePlayerStat(name, flag, won, runs, innings, dartsThrown, isCpu = false) {
+  if (testMode) return;
   if (isCpu) return;
   const all = getSavedPlayers();
   if (!all[name]) all[name] = { games: 0, wins: 0, runs: 0, innings: 0, darts: 0, flag };
@@ -477,6 +482,8 @@ function launchLeg() {
   gameActive = true;
   turnEnded = false;
   stateHistory = [];
+  manualCorrectionActive = false;
+  creditedResult = null;
   seenThrows = 0;
   throwLog = [];
   clearAllTimers();
@@ -486,7 +493,7 @@ function launchLeg() {
   cpuAutoLeg = false;
   stopWinMusic();
   clearWinnerTheme();
-  document.getElementById('next-player-btn').style.display = 'none';
+  document.getElementById('next-player-btn').style.display = players[currentPlayer].isCpu ? 'none' : '';
   buildBoard();
   showScreen('game');
   updateLegBadge();
@@ -667,7 +674,7 @@ function updateTurnDisplay() {
     const role = isBullFinale(inning) ? 'Bull shootout — no fielding'
                : isBatting() ? 'Batting — S1 · D2 · T3'
                : `Fielding — only D${targetForInning(inning)} catches`;
-    subEl.textContent = p.isCpu ? 'Computer thinking…' : role;
+    subEl.textContent = manualCorrectionActive ? 'Manual correction · finish this visit to reconnect' : p.isCpu ? 'Computer thinking…' : role;
   }
 }
 
@@ -758,7 +765,7 @@ function beginTurn() {
   turnEnded = false;
   renderDartSlots();
   updateAll();
-  document.getElementById('next-player-btn').style.display = 'none';
+  document.getElementById('next-player-btn').style.display = p.isCpu ? 'none' : '';
 
   if (!testMode) {
     const t = targetForInning(inning);
@@ -782,8 +789,19 @@ function beginTurn() {
 }
 
 // Ends the current visit: batting -> fielding, or fielding -> bank the inning.
+function finishManualTurn() {
+  if (!gameActive || players[currentPlayer].isCpu) return;
+  while (currentDarts.length < DARTS_PER_VISIT && gameActive) {
+    registerDart({ name: 'M', number: 0, multiplier: 0 });
+  }
+  advanceTurn();
+}
 function advanceTurn() {
   if (winnerIdx >= 0 || !gameActive) return;
+  holdBoardInputUntilClear();
+  saveState('turn');
+  manualCorrectionActive = false;
+  seenThrows = 0;
   clearTurnTimers();
 
   if (isBatting() && hasFielding(inning)) {
@@ -1013,8 +1031,9 @@ function manualDart(num) {
 // =============================================
 // UNDO
 // =============================================
-function saveState() {
+function saveState(kind = 'dart') {
   stateHistory.push({
+    kind, inningTargets: inningTargets.slice(),
     players: players.map(p => ({
       runs: p.runs,
       inningRuns: p.inningRuns.slice(),
@@ -1031,9 +1050,23 @@ function saveState() {
 function undoLastDart() {
   if (!gameActive || stateHistory.length === 0) return;
   let last = stateHistory.pop();
-  while (stateHistory.length && players[last.currentPlayer] && players[last.currentPlayer].isCpu) {
+  while (stateHistory.length && (last.kind === 'turn' || (players[last.currentPlayer] && players[last.currentPlayer].isCpu))) {
     last = stateHistory.pop();
   }
+  restoreRecoveryState(last);
+}
+function restorePreviousTurn() {
+  if (!gameActive) return;
+  const idx = stateHistory.findLastIndex(s => s.kind === 'turn');
+  if (idx < 0) return;
+  const last = stateHistory[idx];
+  stateHistory.length = idx;
+  restoreRecoveryState(last);
+}
+function restoreRecoveryState(last) {
+  manualCorrectionActive = true;
+  inningTargets = last.inningTargets.slice();
+  cancelSpeech();
   last.players.forEach((s, i) => {
     players[i].runs = s.runs;
     players[i].inningRuns = s.inningRuns.slice();
@@ -1050,9 +1083,8 @@ function undoLastDart() {
   clearAllTimers();
   updateAll();
   renderDartSlots();
-  renderDartSlots();
   document.getElementById('next-player-btn').style.display =
-    (turnEnded && !players[currentPlayer].isCpu) ? '' : 'none';
+    !players[currentPlayer].isCpu ? '' : 'none';
 }
 
 // =============================================
@@ -1069,11 +1101,15 @@ function clearWinnerTheme() {
 function goToWinner() {
   // A tracked timer brings us here 1.3s after the last dart; bail if the user
   // left the game in the meantime (endGame resets winnerIdx to -1).
-  if (winnerIdx < 0 || !players[winnerIdx]) return;
+  if (winnerIdx < 0 || !players[winnerIdx] || creditedResult) return;
+  creditedResult = { winner: players[winnerIdx].name, saved: !testMode,
+    players: players.map((p, i) => ({ name: p.name, won: i === winnerIdx, runs: p.runs,
+      innings: inningsBatted(p), darts: p.dartsThrown, isCpu: p.isCpu })) };
   winnerTimer = null;
   clearOverlays();   // don't let a final-dart flourish bleed onto the winner screen
   const winner = players[winnerIdx];
   const loser = players[1 - winnerIdx];
+  creditedResult.roster = JSON.parse(JSON.stringify(players));
 
   updateGameSession(winner.name);
   players.forEach((p, i) => {
@@ -1121,6 +1157,34 @@ function goToWinner() {
   }
 }
 
+function backFromWinner() {
+  const result = creditedResult;
+  if (!result || !stateHistory.length) return;
+  creditedResult = null;
+  stopCpuAuto();
+  stopWinMusic();
+  clearWinnerTheme();
+  if (result.saved) {
+    const all = getSavedPlayers();
+    result.players.filter(p => !p.isCpu).forEach(p => {
+      const s = all[p.name];
+      if (!s) return;
+      s.games = Math.max(0, s.games - 1);
+      s.wins = Math.max(0, s.wins - Number(p.won));
+      s.runs = Math.max(0, s.runs - p.runs);
+      s.innings = Math.max(0, s.innings - p.innings);
+      s.darts = Math.max(0, s.darts - p.darts);
+    });
+    try { localStorage.setItem(LS_KEY, JSON.stringify(all)); } catch {}
+  }
+  if (gameSession && gameSession.wins[result.winner]) gameSession.wins[result.winner]--;
+  players = result.roster;
+  winnerIdx = -1;
+  gameActive = true;
+  document.getElementById('confetti').innerHTML = '';
+  showScreen('game');
+  undoLastDart();
+}
 function stopCpuAuto() {
   cpuAutoLeg = false;
   if (cpuTurnTimer) { clearTimeout(cpuTurnTimer); cpuTurnTimer = null; }
@@ -1250,6 +1314,8 @@ function closeStatsModal() {
 // AUTODARTS WS
 // =============================================
 function handleWS(data) {
+  if (boardInputBlocked(data)) return;
+  if (manualCorrectionActive) return;
   if (!data || data.type !== 'state') return;
   const d = data.data || {};
   const throws = Array.isArray(d.throws) ? d.throws : [];
@@ -1259,21 +1325,21 @@ function handleWS(data) {
   if (!gameActive || winnerIdx >= 0) return;
   if (players[currentPlayer] && players[currentPlayer].isCpu) return;
 
-  if (throws.length > seenThrows) {
+  while (throws.length > seenThrows && gameActive && !turnEnded) {
     const rawThrow = throws[seenThrows];
     throwLog.push(rawThrow);
     if (missTimer) { clearTimeout(missTimer); missTimer = null; }
+    seenThrows++;
     registerDart(rawThrow.segment || {});
-    seenThrows = throws.length;
   }
   // The board counts a dart it can't locate; after 700ms with no segment, call it a miss.
   if (numThrows > 0 && numThrows > seenThrows && throws.length === seenThrows) {
     if (!missTimer) {
       missTimer = setTimeout(() => {
         missTimer = null;
-        if (seenThrows < numThrows) {
+        while (seenThrows < Math.min(3, numThrows) && gameActive && !turnEnded) {
+          seenThrows++;
           registerDart({ name: 'M', number: 0, multiplier: 0 });
-          seenThrows = numThrows;
         }
       }, 700);
     }
@@ -1304,7 +1370,7 @@ function handleWS(data) {
 document.addEventListener('keydown', e => {
   if (!gameActive || !players[currentPlayer] || players[currentPlayer].isCpu) return;
   if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
-  if (e.key === ' ' || e.key === 'Enter') { advanceTurn(); return; }
+  if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); finishManualTurn(); return; }
   // Aim keys are relative to the current inning's target, so one set works all game.
   const tgt = targetForInning(inning);
   const seg = (mul) => tgt === 25

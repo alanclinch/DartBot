@@ -21,6 +21,9 @@ let round = 1;
 let gameActive = false;
 let winnerIdx = -1;
 let stateHistory = [];
+let manualCorrectionActive = false;
+let winnerTimer = null;
+let creditedResult = null;
 let voiceEnabled = true;
 let sfxEnabled = true;
 let testMode = false;
@@ -61,7 +64,11 @@ async function initNeonDB() {
   try {
     const { neon } = await import('https://esm.sh/@neondatabase/serverless');
     sql = neon(conn);
-    try { await sql`ALTER TABLE players ADD COLUMN IF NOT EXISTS flag VARCHAR(10)`; } catch(e) {}
+    await sql`CREATE TABLE IF NOT EXISTS dartbot_atc_stats (
+      name TEXT NOT NULL, variant TEXT NOT NULL, flag TEXT,
+      games INTEGER NOT NULL DEFAULT 0, wins INTEGER NOT NULL DEFAULT 0,
+      marks INTEGER NOT NULL DEFAULT 0, darts INTEGER NOT NULL DEFAULT 0,
+      is_cpu BOOLEAN NOT NULL DEFAULT FALSE, PRIMARY KEY (name, variant, is_cpu))`;
     renderRecentPlayers();
   } catch(e) {
     console.error('Neon init failed', e);
@@ -69,6 +76,8 @@ async function initNeonDB() {
 }
 
 async function savePlayerStat(name, flag, won, hits, dartsThrown, isCpu = false) {
+  if (testMode) return;
+  const statsVariant = variant;
   if (!isCpu) {
     const all = getSavedPlayers();
     if (!all[name]) all[name] = { games: 0, wins: 0, marks: 0, darts: 0, flag };
@@ -77,29 +86,31 @@ async function savePlayerStat(name, flag, won, hits, dartsThrown, isCpu = false)
     all[name].marks += hits;
     all[name].darts += dartsThrown;
     all[name].flag = flag;
-    try { localStorage.setItem(LS_KEY, JSON.stringify(all)); } catch {}
+    try { localStorage.setItem(atcStatsKey(), JSON.stringify(all)); } catch {}
   }
   if (sql) {
     try {
-      await sql`INSERT INTO players (name, flag, games, wins, marks, darts, is_cpu)
-        VALUES (${name}, ${flag}, 1, ${won ? 1 : 0}, ${hits}, ${dartsThrown}, ${isCpu})
-        ON CONFLICT (name) DO UPDATE SET
+      await sql`INSERT INTO dartbot_atc_stats (name, variant, flag, games, wins, marks, darts, is_cpu)
+        VALUES (${name}, ${statsVariant}, ${flag}, 1, ${won ? 1 : 0}, ${hits}, ${dartsThrown}, ${isCpu})
+        ON CONFLICT (name, variant, is_cpu) DO UPDATE SET
           flag = EXCLUDED.flag,
-          games = players.games + 1,
-          wins = players.wins + ${won ? 1 : 0},
-          marks = players.marks + ${hits},
-          darts = players.darts + ${dartsThrown}`;
-    } catch(e) { console.error('Neon save error', e); }
+          games = dartbot_atc_stats.games + 1,
+          wins = dartbot_atc_stats.wins + ${won ? 1 : 0},
+          marks = dartbot_atc_stats.marks + ${hits},
+          darts = dartbot_atc_stats.darts + ${dartsThrown}`;
+      return true;
+    } catch(e) { console.error('Neon save error', e); return false; }
   }
 }
 
 async function loadStatsFromCloud() {
   if (!sql) { alert('Not connected to cloud'); return; }
   try {
-    const rows = await sql`SELECT name, flag, games, wins, marks, darts FROM players WHERE is_cpu IS NOT TRUE ORDER BY name`;
+    const key = atcStatsKey();
+    const rows = await sql`SELECT name, flag, games, wins, marks, darts FROM dartbot_atc_stats WHERE variant = ${variant} AND is_cpu IS NOT TRUE ORDER BY name`;
     const all = {};
     rows.forEach(r => { all[r.name] = { games: r.games, wins: r.wins, marks: r.marks, darts: r.darts, flag: r.flag }; });
-    localStorage.setItem(LS_KEY, JSON.stringify(all));
+    localStorage.setItem(key, JSON.stringify(all));
     showStatsModal();
   } catch(e) {
     console.error('Cloud load error', e);
@@ -218,9 +229,12 @@ function renderFlag(code) {
 // =============================================
 // LOCALSTORAGE STATS
 // =============================================
+function atcStatsKey() { return `${LS_KEY}_${variant}_v2`; }
 function getSavedPlayers() {
-  try { return JSON.parse(localStorage.getItem(LS_KEY) || '{}'); } catch { return {}; }
+  // The old mixed-variant totals remain untouched under LS_KEY.
+  try { return JSON.parse(localStorage.getItem(atcStatsKey()) || '{}'); } catch { return {}; }
 }
+function cpuLevel(p) { return CPU_PLAYERS.findIndex(c => c.id === (p.cpuId || p.id)) + 1; }
 function savedMPR(s) {
   return s.darts > 0 ? (s.marks / (s.darts / 3)).toFixed(2) : '—';
 }
@@ -251,7 +265,7 @@ function renderPlayerList() {
       <div class="player-row">
         <div class="flag-wrap">${p.isCpu ? makeFaceSVG(p.face, 36) : renderFlag(p.flag)}</div>
         <div class="player-row-name">${escapeHTML(p.name)}</div>
-        <div class="player-row-badge ${p.isCpu ? 'badge-cpu' : 'badge-human'}">${p.isCpu ? 'CPU ' + p.mpr.toFixed(1) : 'PLAYER'}</div>
+        <div class="player-row-badge ${p.isCpu ? 'badge-cpu' : 'badge-human'}">${p.isCpu ? 'CPU LEVEL ' + cpuLevel(p) : 'PLAYER'}</div>
         <button class="remove-btn" onclick="removePlayer(${i})">&#x2715;</button>
       </div>
     `).join('');
@@ -302,12 +316,12 @@ function openCpuModal() {
   const grid = document.getElementById('cpu-grid');
   grid.innerHTML = CPU_PLAYERS.map(p => {
     const face = cpuFace(p.id);
-    const fillPct = (p.mpr / 6) * 100;
+    const fillPct = (cpuLevel(p) / CPU_PLAYERS.length) * 100;
     return `
       <div class="cpu-pick-card" onclick="addCpu('${p.id}')">
         ${makeFaceSVG(face, 56)}
         <div class="cpu-pick-name">${escapeHTML(p.name)}</div>
-        <div class="cpu-pick-mpr">${p.mpr.toFixed(1)} MPR</div>
+        <div class="cpu-pick-mpr">LEVEL ${cpuLevel(p)}</div>
         <div class="cpu-mpr-bar"><div class="cpu-mpr-fill" style="width:${fillPct}%"></div></div>
       </div>
     `;
@@ -357,7 +371,10 @@ function renderRecentPlayers() {
   // Merge from shared key (cricket/other games) and ATC-specific key so all known players appear
   let shared = {};
   try { shared = JSON.parse(localStorage.getItem('dartbot_players') || '{}'); } catch {}
-  const all = Object.assign({}, shared, getSavedPlayers());
+  let legacy = {};
+  try { legacy = JSON.parse(localStorage.getItem(LS_KEY) || '{}'); } catch {}
+  const all = Object.assign({}, shared, legacy, getSavedPlayers());
+  const currentStats = getSavedPlayers();
   const inGame = new Set(players.filter(p => !p.isCpu).map(p => p.name));
   const candidates = Object.entries(all)
     .filter(([n]) => !inGame.has(n))
@@ -367,7 +384,7 @@ function renderRecentPlayers() {
     if (!candidates.length) { el.innerHTML = ''; return; }
     el.innerHTML = '<div class="recent-label">Recent:</div>' + candidates.map(([name, s]) => {
       return `<div class="recent-chip" data-name="${escapeHTML(name)}" data-flag="${escapeHTML(s.flag || 'sco')}">
-        ${escapeHTML(name)} <span class="chip-stat">${savedMPR(s)} MPR</span>
+        ${escapeHTML(name)} <span class="chip-stat">${currentStats[name] ? savedMPR(currentStats[name]) + ' hits/visit' : 'New to this mode'}</span>
       </div>`;
     }).join('');
   });
@@ -408,6 +425,9 @@ function launchLeg() {
   gameActive = true;
   turnEnded = false;
   stateHistory = [];
+  manualCorrectionActive = false;
+  creditedResult = null;
+  if (winnerTimer) clearTimeout(winnerTimer);
   seenThrows = 0;
   throwLog = [];
   missTimer = null;
@@ -419,7 +439,7 @@ function launchLeg() {
   deadHeatIdx = 0;
   deadHeatScores = {};
   stopWinMusic();
-  document.getElementById('next-player-btn').style.display = 'none';
+  document.getElementById('next-player-btn').style.display = players[currentPlayer].isCpu ? 'none' : '';
   buildBoard();
   showScreen('game');
   updateRound();
@@ -445,7 +465,7 @@ function buildBoard() {
             <div class="atc-tile-name">${escapeHTML(p.name)}</div>
             <div class="atc-tile-subscore" id="atc-subscore-${i}">0 pts</div>
           </div>
-          <div class="atc-tile-stats">${p.isCpu ? p.mpr.toFixed(1) + ' MPR' : ''}</div>
+          <div class="atc-tile-stats">${p.isCpu ? 'LEVEL ' + cpuLevel(p) : ''}</div>
         </div>
         <div class="atc-target-display">
           <div class="atc-target-label">SCORE</div>
@@ -466,7 +486,7 @@ function buildBoard() {
             <div class="atc-tile-name">${escapeHTML(p.name)}</div>
             <div class="atc-tile-subscore" id="atc-subscore-${i}">0 / 21</div>
           </div>
-          <div class="atc-tile-stats">${p.isCpu ? p.mpr.toFixed(1) + ' MPR' : ''}</div>
+          <div class="atc-tile-stats">${p.isCpu ? 'LEVEL ' + cpuLevel(p) : ''}</div>
         </div>
         <div class="atc-target-display">
           <div class="atc-target-label">TARGET</div>
@@ -599,7 +619,7 @@ function beginTurn() {
   updateAllTiles();
   updateTurnDisplay();
   updateTargetDisplay();
-  document.getElementById('next-player-btn').style.display = 'none';
+  document.getElementById('next-player-btn').style.display = p.isCpu ? 'none' : '';
 
   if (!testMode) {
     if (inDeadHeat) {
@@ -616,6 +636,7 @@ function beginTurn() {
         const tgt = TARGET_SEQ[round - 1];
         const delay = nameDelay > 0 ? nameDelay : 500;
         setTimeout(() => {
+          if (!gameActive || manualCorrectionActive) return;
           flashRoundNumber(tgt);
           if (voiceEnabled) speak(tgt === 25 ? 'Bull' : `Number ${tgt}`);
         }, delay);
@@ -668,7 +689,12 @@ function updateRound() {
 
 // Classic advanceTurn
 function advanceTurn() {
-  if (winnerIdx >= 0) return;
+  if (!gameActive || winnerIdx >= 0) return;
+  holdBoardInputUntilClear();
+  saveState('turn');
+  manualCorrectionActive = false;
+  seenThrows = 0;
+  if (missTimer) { clearTimeout(missTimer); missTimer = null; }
   if (cpuTurnTimer) { clearTimeout(cpuTurnTimer); cpuTurnTimer = null; }
 
   if (inDeadHeat) {
@@ -734,7 +760,7 @@ function endScoreAttack() {
     turnEnded = false;
     if (sfxEnabled) sfxSD();
     flash('DEAD HEAT!', 'var(--gold)');
-    setTimeout(() => beginTurn(), 1800);
+    cpuTurnTimer = setTimeout(() => beginTurn(), 1800);
     return;
   }
 
@@ -744,7 +770,7 @@ function endScoreAttack() {
     if (sfxEnabled) sfxCheckout();
     playWinMusic();
   }
-  setTimeout(() => goToWinner(), 1200);
+  winnerTimer = setTimeout(() => goToWinner(), 1200);
 }
 
 function resetDartSlots() {
@@ -815,7 +841,7 @@ function registerDartClassic(seg, p) {
   if (p.target === 0) {
     winnerIdx = currentPlayer;
     gameActive = false;
-    setTimeout(() => goToWinner(), 1300);
+    winnerTimer = setTimeout(() => goToWinner(), 1300);
     return;
   }
 
@@ -918,6 +944,7 @@ function registerDartDeadHeat(seg, p) {
 
 function advanceDeadHeat() {
   if (cpuTurnTimer) { clearTimeout(cpuTurnTimer); cpuTurnTimer = null; }
+  if (deadHeatIdx >= deadHeatPlayers.length - 1) { resolveDeadHeat(); return; }
   deadHeatIdx++;
   currentPlayer = deadHeatPlayers[deadHeatIdx];
   currentDarts = [];
@@ -937,7 +964,7 @@ function resolveDeadHeat() {
     if (sfxEnabled) sfxCheckout();
     playWinMusic();
   }
-  setTimeout(() => goToWinner(), 1200);
+  winnerTimer = setTimeout(() => goToWinner(), 1200);
 }
 
 // =============================================
@@ -971,8 +998,10 @@ function manualDart(num) {
 // =============================================
 // UNDO
 // =============================================
-function saveState() {
+function saveState(kind = 'dart') {
   stateHistory.push({
+    kind, inDeadHeat, deadHeatPlayers: deadHeatPlayers.slice(), deadHeatIdx,
+    deadHeatScores: { ...deadHeatScores }, roundFirstPlayer,
     players: players.map(p => ({ target: p.target, hits: p.hits, dartsThrown: p.dartsThrown, score: p.score || 0 })),
     currentPlayer,
     currentDarts: currentDarts.slice(),
@@ -983,9 +1012,29 @@ function saveState() {
 function undoLastDart() {
   if (!gameActive || stateHistory.length === 0) return;
   let last = stateHistory.pop();
-  while (stateHistory.length && players[last.currentPlayer] && players[last.currentPlayer].isCpu) {
+  while (stateHistory.length && (last.kind === 'turn' || (players[last.currentPlayer] && players[last.currentPlayer].isCpu))) {
     last = stateHistory.pop();
   }
+  restoreRecoveryState(last);
+}
+function restorePreviousTurn() {
+  if (!gameActive) return;
+  const idx = stateHistory.findLastIndex(s => s.kind === 'turn');
+  if (idx < 0) return;
+  const last = stateHistory[idx];
+  stateHistory.length = idx;
+  restoreRecoveryState(last);
+}
+function restoreRecoveryState(last) {
+  if (cpuTurnTimer) { clearTimeout(cpuTurnTimer); cpuTurnTimer = null; }
+  if (winnerTimer) { clearTimeout(winnerTimer); winnerTimer = null; }
+  cancelSpeech();
+  manualCorrectionActive = true;
+  inDeadHeat = last.inDeadHeat;
+  deadHeatPlayers = last.deadHeatPlayers.slice();
+  deadHeatIdx = last.deadHeatIdx;
+  deadHeatScores = { ...last.deadHeatScores };
+  roundFirstPlayer = last.roundFirstPlayer;
   last.players.forEach((s, i) => {
     players[i].target = s.target;
     players[i].hits = s.hits;
@@ -1004,7 +1053,8 @@ function undoLastDart() {
   resetDartSlots();
   currentDarts.forEach((d, idx) => fillDartSlot(idx, d.label, d.type));
   document.getElementById('next-player-btn').style.display =
-    (turnEnded && !players[currentPlayer].isCpu) ? '' : 'none';
+    !players[currentPlayer].isCpu ? '' : 'none';
+  document.getElementById('turn-sub').textContent = 'Manual correction · finish this visit to reconnect';
 }
 
 // =============================================
@@ -1032,15 +1082,19 @@ function runCpuTurn() {
 // WINNER
 // =============================================
 function goToWinner() {
+  if (winnerIdx < 0 || !players[winnerIdx] || creditedResult) return;
+  creditedResult = { variant, winner: players[winnerIdx].name, saved: !testMode,
+    players: players.map((p, i) => ({ name: p.name, flag: p.flag, won: i === winnerIdx,
+      hits: p.hits, darts: p.dartsThrown, isCpu: p.isCpu })) };
   const winner = players[winnerIdx];
 
   // Update session
   updateGameSession(winner.name);
 
   // Save stats for all players
-  players.forEach((p, i) => {
-    savePlayerStat(p.name, p.flag, i === winnerIdx, p.hits, p.dartsThrown, p.isCpu);
-  });
+  creditedResult.roster = JSON.parse(JSON.stringify(players));
+  creditedResult.savePromise = Promise.allSettled(players.map((p, i) =>
+    savePlayerStat(p.name, p.flag, i === winnerIdx, p.hits, p.dartsThrown, p.isCpu)));
 
   document.getElementById('win-name').textContent = winner.name;
 
@@ -1086,6 +1140,45 @@ function goToWinner() {
   }
 }
 
+async function backFromWinner() {
+  const result = creditedResult;
+  if (!result || !stateHistory.length) return;
+  creditedResult = null;
+  stopCpuAuto();
+  stopWinMusic();
+  if (result.saved) {
+    const key = `${LS_KEY}_${result.variant}_v2`;
+    let all = {};
+    try { all = JSON.parse(localStorage.getItem(key) || '{}'); } catch {}
+    result.players.filter(p => !p.isCpu).forEach(p => {
+      const s = all[p.name];
+      if (!s) return;
+      s.games = Math.max(0, s.games - 1);
+      s.wins = Math.max(0, s.wins - Number(p.won));
+      s.marks = Math.max(0, s.marks - p.hits);
+      s.darts = Math.max(0, s.darts - p.darts);
+    });
+    try { localStorage.setItem(key, JSON.stringify(all)); } catch {}
+  }
+  if (gameSession && gameSession.wins[result.winner]) gameSession.wins[result.winner]--;
+  players = result.roster;
+  winnerIdx = -1;
+  gameActive = true;
+  document.getElementById('confetti').innerHTML = '';
+  showScreen('game');
+  undoLastDart();
+  const saves = await result.savePromise;
+  if (result.saved && sql) {
+    for (const [i, p] of result.players.entries()) {
+      if (saves[i].status !== 'fulfilled' || saves[i].value !== true) continue;
+      try { await sql`UPDATE dartbot_atc_stats SET
+        games = GREATEST(0, games - 1), wins = GREATEST(0, wins - ${Number(p.won)}),
+        marks = GREATEST(0, marks - ${p.hits}), darts = GREATEST(0, darts - ${p.darts})
+        WHERE name = ${p.name} AND variant = ${result.variant} AND is_cpu = ${p.isCpu}`;
+      } catch (e) { console.error('ATC result reversal failed', e); }
+    }
+  }
+}
 function stopCpuAuto() {
   cpuAutoLeg = false;
   if (cpuTurnTimer) { clearTimeout(cpuTurnTimer); cpuTurnTimer = null; }
@@ -1100,6 +1193,9 @@ function nextLeg() {
 }
 function endGame() {
   gameActive = false;
+  winnerIdx = -1;
+  if (winnerTimer) { clearTimeout(winnerTimer); winnerTimer = null; }
+  if (missTimer) { clearTimeout(missTimer); missTimer = null; }
   stopWinMusic();
   if (cpuTurnTimer) { clearTimeout(cpuTurnTimer); cpuTurnTimer = null; }
   showScreen('setup');
@@ -1180,7 +1276,7 @@ function showStatsModal() {
       </tr>`;
     }).join('');
     el.innerHTML = `<table class="stats-table">
-      <thead><tr><th></th><th>NAME</th><th>GAMES</th><th>WINS</th><th>WIN%</th><th>MPR</th></tr></thead>
+      <thead><tr><th></th><th>NAME</th><th>GAMES</th><th>WINS</th><th>WIN%</th><th>HITS/VISIT</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>`;
   }
@@ -1194,6 +1290,8 @@ function closeStatsModal() {
 // AUTODARTS WS
 // =============================================
 function handleWS(data) {
+  if (boardInputBlocked(data)) return;
+  if (manualCorrectionActive) return;
   if (!data || data.type !== 'state') return;
   const d = data.data || {};
   const throws = Array.isArray(d.throws) ? d.throws : [];
@@ -1203,20 +1301,20 @@ function handleWS(data) {
   if (!gameActive || winnerIdx >= 0) return;
   if (players[currentPlayer] && players[currentPlayer].isCpu) return;
 
-  if (throws.length > seenThrows) {
+  while (throws.length > seenThrows && gameActive && !turnEnded) {
     const rawThrow = throws[seenThrows];
     throwLog.push(rawThrow);
     if (missTimer) { clearTimeout(missTimer); missTimer = null; }
+    seenThrows++;
     registerDart(rawThrow.segment || {});
-    seenThrows = throws.length;
   }
   if (numThrows > 0 && numThrows > seenThrows && throws.length === seenThrows) {
     if (!missTimer) {
       missTimer = setTimeout(() => {
         missTimer = null;
-        if (seenThrows < numThrows) {
+        while (seenThrows < Math.min(3, numThrows) && gameActive && !turnEnded) {
+          seenThrows++;
           registerDart({ name: 'M', number: 0, multiplier: 0 });
-          seenThrows = numThrows;
         }
       }, 700);
     }

@@ -11,6 +11,30 @@ COPY RESULTS. Bump `DARTBOT_VERSION` in `assets/js/cricket.js` and the
   game data and settings between Edge profiles. The backup excludes database credentials
   and does not change Autodarts account data. Cricket gameplay and version are unchanged.
 
+## v008 — Package reliability, first four priorities — 2026-09-08
+
+- Process every unseen dart in batched Autodarts updates across Cricket, ATC, Baseball,
+  Demolish and Sink to Zero. Count each unlocated dart after debounce, ignore duplicates,
+  and wait for physical board clearance after manually advancing an occupied board.
+- Add Back Turn and always-available human End Turn controls to Cricket, ATC, Baseball
+  and Sink to Zero. Cancel pending work during correction and suppress stale board events.
+  Cricket corrections are available on human turns; CPU calibration and bot code are unchanged.
+- Add false-finish correction to ATC and Baseball, including reversal of credited statistics.
+  Preserve ATC sudden-death state and Baseball inning targets when restoring a visit.
+- Separate ATC Classic/Score Attack records locally and in the new `dartbot_atc_stats`
+  cloud table. New Demolish and Sink to Zero totals use `demolish_*` and `sink_*` fields.
+  Old ATC and combined X01 records are retained unchanged; their originating modes cannot
+  be reconstructed reliably. The new game-specific counters start fresh.
+- Block Test Mode player-stat saves and their reversals, including CPU totals. Dedicated
+  Cricket benchmark-session records remain available.
+- Replace ATC's misleading bot MPR labels with difficulty levels; show human hits/visit.
+- Add `tools/test-package.js` for isolated browser regression checks. It uses temporary
+  browser storage, blocks network/board access, and checks replay, missing segments,
+  stats separation, correction, false finishes and 1920x1080 control visibility.
+
+Live-board testing and a configured Neon database remain deployment acceptance checks.
+The remaining six package fixes and five feature improvements are not part of this batch.
+
 ## Demolish: full manual recovery controls — 2026-09-07
 
 - Made End Turn / Next Player available throughout every live visit so play can continue when the

@@ -86,10 +86,10 @@ async function initNeonDB() {
     const conn = localStorage.getItem('neon_db_string');
     if (!conn) return;
     sql = neon(conn);
-    try { await sql`ALTER TABLE players ADD COLUMN IF NOT EXISTS x01_games INT DEFAULT 0`; } catch(e){}
-    try { await sql`ALTER TABLE players ADD COLUMN IF NOT EXISTS x01_wins INT DEFAULT 0`; } catch(e){}
-    try { await sql`ALTER TABLE players ADD COLUMN IF NOT EXISTS x01_points INT DEFAULT 0`; } catch(e){}
-    try { await sql`ALTER TABLE players ADD COLUMN IF NOT EXISTS x01_darts INT DEFAULT 0`; } catch(e){}
+    try { await sql`ALTER TABLE players ADD COLUMN IF NOT EXISTS demolish_games INT DEFAULT 0`; } catch(e){}
+    try { await sql`ALTER TABLE players ADD COLUMN IF NOT EXISTS demolish_wins INT DEFAULT 0`; } catch(e){}
+    try { await sql`ALTER TABLE players ADD COLUMN IF NOT EXISTS demolish_points INT DEFAULT 0`; } catch(e){}
+    try { await sql`ALTER TABLE players ADD COLUMN IF NOT EXISTS demolish_darts INT DEFAULT 0`; } catch(e){}
   } catch(e) { console.error('Neon init failed:', e); }
 }
 
@@ -98,26 +98,27 @@ function getSavedPlayers() {
 }
 
 async function saveX01Stat(name, flag, won, points, darts, isCpu = false) {
+  if (testMode) return;
   if (!isCpu) {
     const all = getSavedPlayers();
-    if (!all[name]) all[name] = { games:0, wins:0, marks:0, darts:0, flag, x01_games:0, x01_wins:0, x01_points:0, x01_darts:0 };
-    all[name].x01_games = (all[name].x01_games || 0) + 1;
-    if (won) all[name].x01_wins = (all[name].x01_wins || 0) + 1;
-    all[name].x01_points = (all[name].x01_points || 0) + points;
-    all[name].x01_darts = (all[name].x01_darts || 0) + darts;
+    if (!all[name]) all[name] = { games:0, wins:0, marks:0, darts:0, flag, demolish_games:0, demolish_wins:0, demolish_points:0, demolish_darts:0 };
+    all[name].demolish_games = (all[name].demolish_games || 0) + 1;
+    if (won) all[name].demolish_wins = (all[name].demolish_wins || 0) + 1;
+    all[name].demolish_points = (all[name].demolish_points || 0) + points;
+    all[name].demolish_darts = (all[name].demolish_darts || 0) + darts;
     all[name].flag = flag;
     try { localStorage.setItem(LS_KEY, JSON.stringify(all)); } catch {}
   }
   if (sql) {
     try {
-      await sql`INSERT INTO players (name, flag, games, wins, marks, darts, x01_games, x01_wins, x01_points, x01_darts)
+      await sql`INSERT INTO players (name, flag, games, wins, marks, darts, demolish_games, demolish_wins, demolish_points, demolish_darts)
         VALUES (${name}, ${flag}, 0, 0, 0, 0, 1, ${won?1:0}, ${points}, ${darts})
         ON CONFLICT (name) DO UPDATE SET
           flag = EXCLUDED.flag,
-          x01_games = COALESCE(players.x01_games,0) + 1,
-          x01_wins  = COALESCE(players.x01_wins,0)  + ${won?1:0},
-          x01_points= COALESCE(players.x01_points,0) + ${points},
-          x01_darts = COALESCE(players.x01_darts,0)  + ${darts}`;
+          demolish_games = COALESCE(players.demolish_games,0) + 1,
+          demolish_wins  = COALESCE(players.demolish_wins,0)  + ${won?1:0},
+          demolish_points= COALESCE(players.demolish_points,0) + ${points},
+          demolish_darts = COALESCE(players.demolish_darts,0)  + ${darts}`;
     } catch(e) { console.error('Neon X01 error:', e); }
   }
 }
@@ -753,7 +754,7 @@ function renderRecentPlayers() {
   const html = !suggestions.length ? '' : '<span class="recent-label">Recent:</span>' +
     suggestions.map(n => {
       const s = all[n], flag = s.flag || 'sco';
-      const ppr = s.x01_darts > 0 ? (s.x01_points / (s.x01_darts/3)).toFixed(0)+' PPR' : savedMPR(s)+' MPR';
+      const ppr = s.demolish_darts > 0 ? (s.demolish_points / (s.demolish_darts/3)).toFixed(0)+' PPR' : 'New Demolish record';
       return `<button class="recent-chip" data-name="${escapeHTML(n)}" data-flag="${escapeHTML(flag)}">
         <div style="width:22px;height:15px;">${renderFlag(flag)}</div>
         ${escapeHTML(n)}<span class="chip-stat">${ppr}</span>
@@ -1690,6 +1691,7 @@ function settleCurrentVisit() {
 }
 
 function advanceTurn() {
+  holdBoardInputUntilClear();
   if(!gameActive)return;
   settleCurrentVisit();
   turnHistory.push(captureTurnSnapshot());
@@ -1985,23 +1987,24 @@ function resolveSD() {
 
 // ══ WS ══
 function handleWS(data){
+  if (boardInputBlocked(data)) return;
   if(!data||data.type!=='state')return;
   const d=data.data||{},throws=d.throws,event=d.event||'',numThrows=d.numThrows!==undefined?d.numThrows:-1;
   if(manualCorrectionActive)return;
   const tc=Array.isArray(throws)?throws.length:0;
-  if(tc>seenThrows&&(gameActive||sdActive)){
+  while(tc>seenThrows&&(gameActive||sdActive)&&(!turnEnded||sdActive)){
     if(missTimer){clearTimeout(missTimer);missTimer=null;}
     const seg=throws[seenThrows].segment||{};
     throwLog.push(throws[seenThrows]);
     const result=parseSegScore(seg);
+    seenThrows++;
     if(sdActive) registerSDDart(result?result.score:0,result?result.seg:null);
     else if(!turnEnded&&!getActiveThrower(players[cp]).isCpu) registerDart(result?result.score:null,result?result.seg:null);
-    seenThrows=tc;
   }
   if(!sdActive&&gameActive&&!turnEnded&&!getActiveThrower(players[cp]).isCpu&&numThrows>0&&numThrows>seenThrows&&tc===seenThrows){
     if(!missTimer)missTimer=setTimeout(()=>{
       missTimer=null;
-      if(seenThrows<numThrows&&!turnEnded&&gameActive){registerDart(null,null);seenThrows=numThrows;}
+      while(seenThrows<Math.min(3,numThrows)&&!turnEnded&&gameActive){seenThrows++;registerDart(null,null);}
     },700);
   }
   if(event==='Takeout finished'&&numThrows===0){
@@ -2041,6 +2044,8 @@ function undoLastDart() {
   if (!gameActive) return;
   while (!darts.length && turnHistory.length) restorePreviousTurn();
   if (!darts.length) return;
+  clearTurnTimers();
+  manualCorrectionActive = true;
   const p = players[cp];
   const removed = darts.pop();
 
@@ -2574,22 +2579,24 @@ async function showWin(w) {
 // win (gated in showWin); CPU wins are simulated, and SD / last-player-standing
 // are excluded.
 function reverseX01StatLocal(s) {
+  if (testMode) return;
   if (s.isCpu) return;
   const all = getSavedPlayers();
   if (!all[s.name]) return;
-  all[s.name].x01_games  = Math.max(0, (all[s.name].x01_games  || 0) - 1);
-  if (s.won) all[s.name].x01_wins = Math.max(0, (all[s.name].x01_wins || 0) - 1);
-  all[s.name].x01_points = Math.max(0, (all[s.name].x01_points || 0) - s.points);
-  all[s.name].x01_darts  = Math.max(0, (all[s.name].x01_darts  || 0) - s.darts);
+  all[s.name].demolish_games  = Math.max(0, (all[s.name].demolish_games  || 0) - 1);
+  if (s.won) all[s.name].demolish_wins = Math.max(0, (all[s.name].demolish_wins || 0) - 1);
+  all[s.name].demolish_points = Math.max(0, (all[s.name].demolish_points || 0) - s.points);
+  all[s.name].demolish_darts  = Math.max(0, (all[s.name].demolish_darts  || 0) - s.darts);
   try { localStorage.setItem(LS_KEY, JSON.stringify(all)); } catch {}
 }
 function reverseX01StatNeon(s) {
+  if (testMode) return;
   if (!sql) return;
   sql`UPDATE players SET
-        x01_games  = GREATEST(0, COALESCE(x01_games,0)  - 1),
-        x01_wins   = GREATEST(0, COALESCE(x01_wins,0)   - ${s.won ? 1 : 0}),
-        x01_points = GREATEST(0, COALESCE(x01_points,0) - ${s.points}),
-        x01_darts  = GREATEST(0, COALESCE(x01_darts,0)  - ${s.darts})
+        demolish_games  = GREATEST(0, COALESCE(demolish_games,0)  - 1),
+        demolish_wins   = GREATEST(0, COALESCE(demolish_wins,0)   - ${s.won ? 1 : 0}),
+        demolish_points = GREATEST(0, COALESCE(demolish_points,0) - ${s.points}),
+        demolish_darts  = GREATEST(0, COALESCE(demolish_darts,0)  - ${s.darts})
       WHERE name = ${s.name}`.catch(e => console.error('Neon X01 reverse:', e));
 }
 async function backFromWinner() {

@@ -5,7 +5,7 @@
 // App version — bump on each deploy. Shown on screen (corner badge) and
 // stamped into test-suite results so feedback can be pinned to exact code.
 // Placeholder 3-digit scheme for now; see CHANGELOG.md.
-const DARTBOT_VERSION = 'v007';
+const DARTBOT_VERSION = 'v008';
 
 // =============================================
 // UTILITIES
@@ -205,6 +205,7 @@ function getSavedPlayers(){
 }
 
 async function savePlayerStat(name, flag, won, marksThrown, dartsThrown, isCpu = false){
+  if (testMode) return;
   if(!isCpu){
     // Human players only — keep localStorage in sync for offline stats + recent players
     const all = getSavedPlayers();
@@ -264,6 +265,8 @@ let round = 1;
 let turnsCompleted = 0;
 let gameId = null;
 let stateHistory = [];
+let manualCorrectionActive = false;
+let turnTransitionTimer = null;
 let pendingThrowsToSave = [];
 let throwLog = [];
 let startingPlayer = 0;
@@ -298,6 +301,8 @@ async function flushThrowsToNeon() {
 }
 
 function handleWS(data){
+  if (boardInputBlocked(data)) return;
+  if (manualCorrectionActive) return;
   if(!data || data.type !== 'state') return;
   const d = data.data || {};
   const throws = d.throws;
@@ -316,21 +321,21 @@ function handleWS(data){
   }
 
   if(gameActive && !players[currentPlayer].isCpu){
-    if(tc > seenThrows && !turnEnded){
+    while(tc > seenThrows && !turnEnded && gameActive && !players[currentPlayer].isCpu){
       throwLog.push(throws[seenThrows]);
       if(missTimer){ clearTimeout(missTimer); missTimer = null; }
       const rawThrow = throws[seenThrows];
       const seg = rawThrow.segment || {};
       const coords = rawThrow.coords || null;
+      seenThrows++;
       registerDart(seg, coords);
-      seenThrows = tc;
     }
     if(!turnEnded && numThrows > 0 && numThrows > seenThrows && tc === seenThrows){
       if(!missTimer) missTimer = setTimeout(() => {
         missTimer = null;
-        if(seenThrows < numThrows && !turnEnded && gameActive){
+        while(seenThrows < Math.min(3, numThrows) && !turnEnded && gameActive){
+          seenThrows++;
           registerDart(null, null);
-          seenThrows = numThrows;
         }
       }, 700);
     }
@@ -949,6 +954,7 @@ function _arcadeSetupCpu() {
 }
 
 function launchLeg(){
+  if (turnTransitionTimer) { clearTimeout(turnTransitionTimer); turnTransitionTimer = null; }
   if (window._cpuAutoTimer) { clearInterval(window._cpuAutoTimer); window._cpuAutoTimer = null; }
   if (takeoutTimer) { clearTimeout(takeoutTimer); takeoutTimer = null; }
   clearEnhancedWinner();
@@ -977,6 +983,7 @@ function launchLeg(){
   turnEnded = false;
   gameActive = true;
   stateHistory = [];
+  manualCorrectionActive = false;
   pendingThrowsToSave = [];
   advancing = false;
   round = 1;
@@ -1252,7 +1259,7 @@ function startTurn(){
   turnEnded = false;
   resetDartSlots();
   const nextBtn = document.getElementById('next-player-btn');
-  if(nextBtn) nextBtn.style.display = 'none';
+  if(nextBtn) nextBtn.style.display = p.isCpu ? 'none' : '';
   updateScoreboard();
   if (!testSuite) {
     const nameEl = document.getElementById('turn-player-name');
@@ -1279,6 +1286,9 @@ function startTurn(){
 
 function advanceTurn(){
   if(!gameActive || advancing) return;
+  holdBoardInputUntilClear();
+  if (!testSuite) saveState('turn');
+  manualCorrectionActive = false;
   advancing = true;
   if(takeoutTimer){ clearTimeout(takeoutTimer); takeoutTimer = null; }
   if(missTimer){ clearTimeout(missTimer); missTimer = null; }
@@ -1298,7 +1308,9 @@ function advanceTurn(){
   }
   currentPlayer = next;
   updateScoreboard();
-  setTimeout(() => {
+  turnTransitionTimer = setTimeout(() => {
+    turnTransitionTimer = null;
+    if (!gameActive || manualCorrectionActive) { advancing = false; return; }
     const next = players[currentPlayer];
     if (!testMode) {
       if (next.isCpu) { if (sfxEnabled) sfxCpuTurn(); }
@@ -1505,7 +1517,7 @@ function registerDart(seg, coords = null){
 // =============================================
 // UNDO & MANUAL KEYPAD
 // =============================================
-function saveState() {
+function saveState(kind = 'dart') {
   const copy = players.map(p => ({
     score: p.score,
     marks: { ...p.marks },   // FIX: removed truncated duplicate line `marks: { ...p.m`
@@ -1514,6 +1526,7 @@ function saveState() {
     cpuMissStreak: p.cpuMissStreak
   }));
   stateHistory.push({
+    kind,
     players: copy,
     currentPlayer,
     currentDarts: [...currentDarts],
@@ -1525,11 +1538,27 @@ function saveState() {
 }
 
 function undoLastDart() {
-  if (!gameActive || stateHistory.length === 0) return;
+  if (!gameActive || stateHistory.length === 0 || players[currentPlayer].isCpu) return;
   let last = stateHistory.pop();
-  while (stateHistory.length > 0 && players[last.currentPlayer].isCpu) {
+  while (stateHistory.length > 0 && (last.kind === 'turn' || players[last.currentPlayer].isCpu)) {
     last = stateHistory.pop();
   }
+  restoreRecoveryState(last);
+}
+function restorePreviousTurn() {
+  if (!gameActive || players[currentPlayer].isCpu) return;
+  const idx = stateHistory.findLastIndex(s => s.kind === 'turn' && !players[s.currentPlayer].isCpu);
+  if (idx < 0) return;
+  const last = stateHistory[idx];
+  stateHistory.length = idx;
+  restoreRecoveryState(last);
+}
+function restoreRecoveryState(last) {
+  if (turnTransitionTimer) { clearTimeout(turnTransitionTimer); turnTransitionTimer = null; }
+  if (takeoutTimer) { clearTimeout(takeoutTimer); takeoutTimer = null; }
+  advancing = false;
+  manualCorrectionActive = true;
+  cancelSpeech();
   currentPlayer = last.currentPlayer;
   currentDarts = last.currentDarts;
   seenThrows = last.seenThrows;
@@ -1554,7 +1583,8 @@ function undoLastDart() {
   const nameEl = document.getElementById('turn-player-name');
   nameEl.textContent = players[currentPlayer].name;
   nameEl.classList.toggle('cpu-turn', players[currentPlayer].isCpu);
-  document.getElementById('turn-sub').textContent = players[currentPlayer].isCpu ? 'Computer thinking...' : 'Throw your darts';
+  document.getElementById('turn-sub').textContent = 'Manual correction · finish this visit to reconnect';
+  document.getElementById('next-player-btn').style.display = '';
 }
 
 let keypadMod = 1;
@@ -1850,6 +1880,7 @@ function checkWin(idx){
 
 // ── Game record ─────────────────────────────────────────────
 async function saveGameToNeon(winnerIdx) {
+  if (testMode && !testSuite) return;
   if (!sql) return;
   // Snapshot all game state synchronously up front. endWithWinner now shows the
   // winner screen before awaiting this save, so a fast "Next Leg" / CPU auto-
@@ -1900,6 +1931,7 @@ async function saveGameToNeon(winnerIdx) {
 // can be corrected. localStorage + session are reversed synchronously (these
 // are the user-facing stats); Neon is best-effort.
 function reverseSavedStatLocal(s) {
+  if (testMode) return;
   if (s.isCpu) return; // CPUs aren't kept in localStorage
   const all = getSavedPlayers();
   if (!all[s.name]) return;
@@ -1910,6 +1942,7 @@ function reverseSavedStatLocal(s) {
   try { localStorage.setItem(LS_KEY, JSON.stringify(all)); } catch {}
 }
 function reverseStatNeon(s) {
+  if (testMode) return;
   if (!sql) return;
   sql`UPDATE players SET
         games = GREATEST(0, games - 1),
@@ -2213,6 +2246,7 @@ function restartArcade() {
 }
 
 async function saveArcadeScore() {
+  if (testMode) return;
   if (!sql) return;
   const human = players.find(p => !p.isCpu);
   if (!human) return;
@@ -2252,6 +2286,7 @@ async function loadArcadeLeaderboard() {
 }
 
 function endGame(){
+  if (turnTransitionTimer) { clearTimeout(turnTransitionTimer); turnTransitionTimer = null; }
   gameActive = false;
   // Clear every pending timer — endGame returns to the setup screen on the
   // same page (unlike goToMenu, which navigates away), so stray callbacks

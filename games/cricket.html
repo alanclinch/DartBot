@@ -7,10 +7,10 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎯</text></svg>">
 <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Exo+2:wght@300;400;600;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../assets/css/game.css?v=2">
-<script src="../assets/js/autodarts.js?v=3"></script>
+<script src="../assets/js/autodarts.js?v=4"></script>
 <script src="../assets/js/utils.js?v=3"></script>
 <script src="../assets/js/cricket-bots.js?v=1"></script>
-<link rel="stylesheet" href="../assets/css/cricket.css?v=14">
+<link rel="stylesheet" href="../assets/css/cricket.css?v=15">
 </head>
 <body>
 
@@ -190,7 +190,10 @@
       <button class="end-btn board-btn" onclick="cricketBoardAction(this,'reset')" style="flex:1;font-size:11px;border-color:var(--muted);color:var(--muted);">RESET</button>
       <button class="end-btn board-btn" onclick="cricketBoardAction(this,'calibrate')" style="flex:1;font-size:11px;border-color:var(--muted);color:var(--muted);">CALIBRATE</button>
     </div>
-    <button class="end-btn" id="next-player-btn" onclick="advanceTurn()" style="display:none; border-color:var(--green); color:var(--green);">NEXT PLAYER →</button>
+    <div style="display:flex;gap:6px;">
+      <button class="end-btn" style="flex:1;white-space:nowrap;font-size:12px;padding:10px 4px;" onclick="restorePreviousTurn()">← BACK TURN</button>
+      <button class="end-btn" style="flex:1;white-space:nowrap;font-size:12px;padding:10px 4px;" id="next-player-btn" onclick="advanceTurn()">END TURN →</button>
+    </div>
     <button class="end-btn" onclick="endGame()">End Game</button>
   </div>
 </div>
@@ -324,7 +327,7 @@
   <div id="arcade-round-text">WAVE 1</div>
   <div id="arcade-round-vs">vs —</div>
 </div>
-<div id="version-badge" aria-hidden="true">v007</div>
+<div id="version-badge" aria-hidden="true">v008</div>
 <div id="confetti"></div>
 <div id="announce"></div>
 <div id="broadcast-event" aria-live="polite">
@@ -332,6 +335,6 @@
   <div class="be-main" id="be-main"></div>
   <div class="be-sub" id="be-sub"></div>
 </div>
-<script src="../assets/js/cricket.js?v=20"></script>
+<script src="../assets/js/cricket.js?v=21"></script>
 </body>
 </html>
