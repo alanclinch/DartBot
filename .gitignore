@@ -4,6 +4,9 @@ Documentation/
 # Audio files — kept local due to copyright, not pushed to GitHub
 assets/audio/
 
+# Git worktrees for Claude/Codex builds
+.worktrees/
+
 # OS files
 .DS_Store
 Thumbs.db
