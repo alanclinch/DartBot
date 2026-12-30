@@ -2,7 +2,7 @@
 
 ## Now
 - Live site: `main` = `d2b3a1a` (v007 games).
-- v008 is on `claude/v008-reliability`, not pushed, not released.
+- v008 is on `claude/v008-reliability`, pushed to GitHub 30 Dec, not merged or released.
 - Release blockers 1-4 fixed, **approved** by the reviewer and committed (30 Dec). `node --check`
   passes. Not run in a browser or on the board.
 
