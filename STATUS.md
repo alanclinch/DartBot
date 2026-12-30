@@ -1,26 +1,27 @@
-# DartBot status (2026-12-24)
+# DartBot status (2026-12-30)
 
 ## Now
-- Live site: `main` = `53a0d43` (v007).
-- v008 (board input, manual correction, separate stats) is committed on `claude/v008-reliability`,
-  not pushed. Scripts pass `node --check`. Not reviewed, not tested, not released.
-- Claude took over on 24 Dec with Alan's OK. Instruction files and memory now follow Alan's global rules.
+- Live site: `main` = `d2b3a1a` (v007 games).
+- v008 is on `claude/v008-reliability`, not pushed, not released.
+- Release blockers 1-4 fixed, **approved** by the reviewer and committed (30 Dec). `node --check`
+  passes. Not run in a browser or on the board.
 
 ## Next
-1. Get v008 reviewed (needs the one worker-consent question first), run `tools/test-package.js`
-   (ask before downloading Playwright), give Alan a board test list.
-2. Release only when Alan says.
+1. Review findings 5-11 (from 24 Dec), then a review of those fixes. Also two minor ones: "Correct Last
+   Dart" after a bot-only ATC/Baseball game leaves it stuck; Demolish End Turn has no double-tap guard.
+2. Run `tools/test-package.js` (ask before downloading Playwright), give Alan the board test list.
+3. Release only when Alan says.
 
 ## Decisions
 - The Cricket bots change only with Alan's approval of a specific proposal (heavily calibrated).
-
 - Auto-allow entries in `.claude/settings.local.json` stay as they are (Alan, 24 Dec: sole user, no
   problems so far). Don't raise again.
 
 ## Waiting on Alan
-- Worker consent for the v008 review.
 - Baseball bot difficulty (open; see memory `baseball-mpr-transfer`).
 
 ## Where to look
-- v008 detail and board checks: `handover/package-reliability.md`
+- Reviews (local, not in Git): `.workers/reviews/2026-12-24-v008-reviewer.md` (findings and board
+  tests), `.workers/reviews/2026-12-30-blockers-recheck.md`
+- v008 detail: `handover/package-reliability.md`
 - Project conventions: `CLAUDE.md`

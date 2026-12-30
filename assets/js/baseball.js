@@ -485,6 +485,7 @@ function launchLeg() {
   manualCorrectionActive = false;
   creditedResult = null;
   seenThrows = 0;
+  holdBoardInputUntilClear(); // last game's darts may still be in the board
   throwLog = [];
   clearAllTimers();
   lastSegByPlayer = {};
@@ -749,8 +750,10 @@ function renderDartSlots() {
 // =============================================
 // TURN MANAGEMENT
 // =============================================
+let turnStartedAt = 0;
 function beginTurn() {
   if (winnerIdx >= 0) return;
+  turnStartedAt = performance.now();
   currentPlayer = isBatting() ? batterIdx() : fielderIdx();
   const p = players[currentPlayer];
   if (!p) return;
@@ -791,6 +794,8 @@ function beginTurn() {
 // Ends the current visit: batting -> fielding, or fielding -> bank the inning.
 function finishManualTurn() {
   if (!gameActive || players[currentPlayer].isCpu) return;
+  // Button/key only: a late or double tap must not skip the next player.
+  if (!manualCorrectionActive && performance.now() - turnStartedAt < 1200) return;
   while (currentDarts.length < DARTS_PER_VISIT && gameActive) {
     registerDart({ name: 'M', number: 0, multiplier: 0 });
   }
@@ -1048,16 +1053,17 @@ function saveState(kind = 'dart') {
   });
 }
 function undoLastDart() {
-  if (!gameActive || stateHistory.length === 0) return;
-  let last = stateHistory.pop();
-  while (stateHistory.length && (last.kind === 'turn' || (players[last.currentPlayer] && players[last.currentPlayer].isCpu))) {
-    last = stateHistory.pop();
-  }
+  if (!gameActive) return;
+  // Only ever land on a human's dart: restoring a bot visit would freeze the game.
+  const idx = stateHistory.findLastIndex(s => s.kind !== 'turn' && !players[s.currentPlayer].isCpu);
+  if (idx < 0) return;
+  const last = stateHistory[idx];
+  stateHistory.length = idx;
   restoreRecoveryState(last);
 }
 function restorePreviousTurn() {
   if (!gameActive) return;
-  const idx = stateHistory.findLastIndex(s => s.kind === 'turn');
+  const idx = stateHistory.findLastIndex(s => s.kind === 'turn' && !players[s.currentPlayer].isCpu);
   if (idx < 0) return;
   const last = stateHistory[idx];
   stateHistory.length = idx;

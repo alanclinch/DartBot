@@ -755,6 +755,7 @@ function startGame() {
   }));
   clearTurnTimers();
   cp=startingPlayer; darts=[]; seenThrows=0; turnEnded=false; gameActive=true; sdActive=false; turnToken++;
+  holdBoardInputUntilClear(); // last leg's darts may still be in the board
   checkedOut=[]; roundCheckedOut=[]; sdPlayers=[]; sdThrows={}; sdIdx=0; missTimer=null; activeBonus=null; bonusTimers=[];
   document.documentElement.requestFullscreen().catch(() => {});
   showScreen('game');
@@ -1254,9 +1255,15 @@ function expireActiveReinforcement(playerIdx) {
   updateReinforcementUI(playerIdx);
 }
 
+let turnStartedAt = 0;
+// For the End Turn button/key: a late or double tap must not skip the next player.
+function endTurnTooSoon() {
+  return !manualCorrectionActive && performance.now() - turnStartedAt < 1200;
+}
 function beginPlayerVisit(playerIdx) {
   const p = players[playerIdx];
   if (!p) return;
+  turnStartedAt = performance.now();
   p.visitNumber++;
   p.turnStart = p.score;
   // A score of 1 has no legal double finish, so armour burns away instead of
@@ -1791,8 +1798,12 @@ function manualDart(num) {
   }
 }
 function restorePreviousTurn() {
-  if (!gameActive || !turnHistory.length) return;
-  const s = turnHistory.pop();
+  if (!gameActive) return false;
+  // Only ever land on a human's visit: restoring a bot visit would freeze the game.
+  const idx = turnHistory.findLastIndex(t => !t.players[t.cp].isCpu);
+  if (idx < 0) return false;
+  const s = turnHistory[idx];
+  turnHistory.length = idx;
   clearTurnTimers();
   turnToken++;
   cancelSpeech();
@@ -1817,11 +1828,14 @@ function restorePreviousTurn() {
   });
   highlightActive();
   updatePanel();
+  return true;
 }
 function undoLastDart() {
   if (!gameActive) return;
-  while (!darts.length && turnHistory.length) restorePreviousTurn();
-  if (!darts.length) return;
+  // During a bot visit go back to a human one first (bot-only games ignore Undo).
+  const onBot = () => players[cp].isCpu;
+  while ((onBot() || !darts.length) && restorePreviousTurn());
+  if (onBot() || !darts.length) return;
   clearTurnTimers();
   turnToken++;
   manualCorrectionActive = true;
@@ -2103,7 +2117,7 @@ function stopCpuAuto() {
   if (nextBtn) nextBtn.style.display = '';
 }
 
-function skipTurn(){turnEnded=true;advanceTurn();}
+function skipTurn(){if(endTurnTooSoon())return;turnEnded=true;advanceTurn();}
 function quitGame(){
   if(confirm('Quit game?')){
     stopWinMusic();winLocked=false;lastResult=null;
@@ -2146,7 +2160,7 @@ document.addEventListener('keydown',e=>{
     // currently has focus (the cause of phantom S-number darts on space).
     e.preventDefault();
     if(ae && ae.tagName === 'BUTTON' && ae.blur) ae.blur();
-    if(gameActive||turnEnded)advanceTurn();
+    if((gameActive||turnEnded)&&!endTurnTooSoon())advanceTurn();
     return;
   }
   if(inText)return;

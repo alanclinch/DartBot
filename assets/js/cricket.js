@@ -980,6 +980,7 @@ function launchLeg(){
   currentPlayer = startingPlayer;
   currentDarts = [];
   seenThrows = 0;
+  holdBoardInputUntilClear(); // last leg's darts may still be in the board
   turnEnded = false;
   gameActive = true;
   stateHistory = [];
@@ -1252,7 +1253,14 @@ function drawEnhancedMarkSVG(marks, canScore = false){
 // =============================================
 // TURN FLOW
 // =============================================
+let turnStartedAt = 0;
+// End Turn button/key only: a late or double tap must not skip the next player.
+function endTurnTap(){
+  if(!manualCorrectionActive && performance.now() - turnStartedAt < 1200) return;
+  advanceTurn();
+}
 function startTurn(){
+  turnStartedAt = performance.now();
   const p = players[currentPlayer];
   currentDarts = [];
   seenThrows = 0;
@@ -2385,7 +2393,7 @@ document.addEventListener('click', e => {
 document.addEventListener('keydown', e => {
   if(!gameActive || players[currentPlayer].isCpu) return;
   if(e.key===' '||e.key==='Enter'){
-    advanceTurn();
+    endTurnTap();
     return;
   }
   // FIX: removed unused numMap declaration that was here

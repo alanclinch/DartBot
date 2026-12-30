@@ -429,6 +429,7 @@ function launchLeg() {
   creditedResult = null;
   if (winnerTimer) clearTimeout(winnerTimer);
   seenThrows = 0;
+  holdBoardInputUntilClear(); // last leg's darts may still be in the board
   throwLog = [];
   missTimer = null;
   lastSegByPlayer = {};
@@ -597,8 +598,15 @@ function updateLegBadge() {
 // =============================================
 // TURN MANAGEMENT
 // =============================================
+let turnStartedAt = 0;
+// End Turn button only: a late or double tap must not skip the next player.
+function endTurnTap() {
+  if (!manualCorrectionActive && performance.now() - turnStartedAt < 1200) return;
+  advanceTurn();
+}
 function beginTurn() {
   if (winnerIdx >= 0) return;
+  turnStartedAt = performance.now();
   const p = players[currentPlayer];
   if (!p) return;
 
@@ -749,6 +757,7 @@ function endScoreAttack() {
 
   if (tiedIndices.length > 1) {
     // Dead heat — sudden death round
+    turnStartedAt = Infinity; // ignore End Turn until sudden death begins
     inDeadHeat = true;
     deadHeatPlayers = tiedIndices;
     deadHeatIdx = 0;
@@ -888,7 +897,7 @@ function registerDartScoreAttack(seg, p) {
     const lastTurnOfGame = round === 21 && (currentPlayer + 1) % players.length === roundFirstPlayer;
     if (lastTurnOfGame) {
       // End game immediately — no NEXT PLAYER button
-      cpuTurnTimer = setTimeout(advanceTurnScoreAttack, p.isCpu ? 800 : 500);
+      cpuTurnTimer = setTimeout(advanceTurn, p.isCpu ? 800 : 500);
     } else if (!p.isCpu) {
       document.getElementById('next-player-btn').style.display = '';
     } else {
@@ -931,11 +940,11 @@ function registerDartDeadHeat(seg, p) {
     turnEnded = true;
     const lastDeadHeat = deadHeatIdx >= deadHeatPlayers.length - 1;
     if (lastDeadHeat) {
-      cpuTurnTimer = setTimeout(resolveDeadHeat, p.isCpu ? 800 : 500);
+      cpuTurnTimer = setTimeout(advanceTurn, p.isCpu ? 800 : 500);
     } else if (!p.isCpu) {
       document.getElementById('next-player-btn').style.display = '';
     } else {
-      cpuTurnTimer = setTimeout(advanceDeadHeat, 1500);
+      cpuTurnTimer = setTimeout(advanceTurn, 1500);
     }
   } else if (p.isCpu) {
     cpuTurnTimer = setTimeout(runCpuTurn, 1100);
@@ -1010,16 +1019,17 @@ function saveState(kind = 'dart') {
   });
 }
 function undoLastDart() {
-  if (!gameActive || stateHistory.length === 0) return;
-  let last = stateHistory.pop();
-  while (stateHistory.length && (last.kind === 'turn' || (players[last.currentPlayer] && players[last.currentPlayer].isCpu))) {
-    last = stateHistory.pop();
-  }
+  if (!gameActive) return;
+  // Only ever land on a human's dart: restoring a bot visit would freeze the game.
+  const idx = stateHistory.findLastIndex(s => s.kind !== 'turn' && !players[s.currentPlayer].isCpu);
+  if (idx < 0) return;
+  const last = stateHistory[idx];
+  stateHistory.length = idx;
   restoreRecoveryState(last);
 }
 function restorePreviousTurn() {
   if (!gameActive) return;
-  const idx = stateHistory.findLastIndex(s => s.kind === 'turn');
+  const idx = stateHistory.findLastIndex(s => s.kind === 'turn' && !players[s.currentPlayer].isCpu);
   if (idx < 0) return;
   const last = stateHistory[idx];
   stateHistory.length = idx;

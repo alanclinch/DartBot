@@ -887,6 +887,7 @@ function startGame() {
     cp = startingPlayer;
   }
   darts=[]; seenThrows=0; turnEnded=false; gameActive=true; sdActive=false; turnToken++;
+  holdBoardInputUntilClear(); // last leg's darts may still be in the board
   checkedOut=[]; roundCheckedOut=[]; sdPlayers=[]; sdThrows={}; sdIdx=0; missTimer=null; activeBonus=null; bonusTimers=[];
   document.documentElement.requestFullscreen().catch(() => {});
   showScreen('game');

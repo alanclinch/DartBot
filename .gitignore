@@ -7,6 +7,9 @@ assets/audio/
 # Git worktrees for Claude/Codex builds
 .worktrees/
 
+# Local review diffs and feedback
+.workers/
+
 # OS files
 .DS_Store
 Thumbs.db
