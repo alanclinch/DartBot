@@ -14,8 +14,10 @@ COPY RESULTS. Bump `DARTBOT_VERSION` in `assets/js/cricket.js` and the
 ## v008 — Package reliability, first four priorities — 2026-09-08
 
 - Process every unseen dart in batched Autodarts updates across Cricket, ATC, Baseball,
-  Demolish and Sink to Zero. Count each unlocated dart after debounce, ignore duplicates,
-  and wait for physical board clearance after manually advancing an occupied board.
+  Demolish and Sink to Zero. Count unlocated darts after debounce when the board lists no
+  darts for them, ignore duplicates, and wait for physical board clearance after manually
+  advancing an occupied board. A single unlocated dart in the same visit as located ones
+  may still be miscounted; that needs a real board log.
 - Add Back Turn and always-available human End Turn controls to Cricket, ATC, Baseball
   and Sink to Zero. Cancel pending work during correction and suppress stale board events.
   Cricket corrections are available on human turns; CPU calibration and bot code are unchanged.
@@ -31,6 +33,16 @@ COPY RESULTS. Bump `DARTBOT_VERSION` in `assets/js/cricket.js` and the
 - Add `tools/test-package.js` for isolated browser regression checks. It uses temporary
   browser storage, blocks network/board access, and checks replay, missing segments,
   stats separation, correction, false finishes and 1920x1080 control visibility.
+- Show "Remove darts to continue" while board input is held. After a missed takeout or a
+  dropped connection, the hold now lifts when the board clearly shows new darts.
+- Demolish scores each dart as it arrives, so darts reported together no longer lose points.
+  Its End Turn / Next Player now ignores a late or double tap.
+- Demolish and Sink to Zero: Back Turn no longer reopens a visit you ended early as locked.
+- Cricket ignores darts during the brief change of player. Corrections now restore the
+  Arcade score and the cloud throw list.
+- Cricket, Demolish and Sink to Zero only reverse cloud stats that were actually saved.
+- ATC "Load from Cloud" merges with local records instead of replacing them.
+- ATC and Baseball hide "Correct Last Dart" after a bot-only game.
 
 Live-board testing and a configured Neon database remain deployment acceptance checks.
 The remaining six package fixes and five feature improvements are not part of this batch.

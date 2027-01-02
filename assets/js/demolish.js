@@ -119,7 +119,8 @@ async function saveX01Stat(name, flag, won, points, darts, isCpu = false) {
           demolish_wins  = COALESCE(players.demolish_wins,0)  + ${won?1:0},
           demolish_points= COALESCE(players.demolish_points,0) + ${points},
           demolish_darts = COALESCE(players.demolish_darts,0)  + ${darts}`;
-    } catch(e) { console.error('Neon X01 error:', e); }
+      return true;
+    } catch(e) { console.error('Neon X01 error:', e); return false; }
   }
 }
 
@@ -887,6 +888,7 @@ function startGame() {
     cp = startingPlayer;
   }
   darts=[]; seenThrows=0; turnEnded=false; gameActive=true; sdActive=false; turnToken++;
+  turnStartedAt = performance.now();
   holdBoardInputUntilClear(); // last leg's darts may still be in the board
   checkedOut=[]; roundCheckedOut=[]; sdPlayers=[]; sdThrows={}; sdIdx=0; missTimer=null; activeBonus=null; bonusTimers=[];
   document.documentElement.requestFullscreen().catch(() => {});
@@ -1038,17 +1040,19 @@ function registerDart(score, seg) {
   const targetRemoved = Math.min(TOTAL_BLOCKS, Math.floor((destroyedScore / startScore) * TOTAL_BLOCKS));
   const checkoutIdx = cp; // capture before animation — cp can change if WS Takeout fires mid-animation
   if (newScore === 0) { turnEnded = true; gameActive = false; } // lock early so WS can't advance turn during animation
+  // Score in dart order, now: batched darts overlap their animations, so the
+  // animation callback must never write game state.
+  p.score = newScore; updateScore(checkoutIdx);
   removeGems(checkoutIdx, targetRemoved, () => {
     // Undo can happen while the destruction animation is still settling.
-    // Do not let its delayed callback silently re-apply the removed dart.
     if (!darts.includes(dartEntry) || players[checkoutIdx] !== p) return;
-    p.score = newScore; updateScore(checkoutIdx);
     if (newScore === 0) { handleCheckout(checkoutIdx); return; }
     if (newScore <= 10) playWarn();
-    resolveBonusAfterDart(bonusToResolve, seg, false);
-    checkAfterDart();
-    prepareBonusAfterDart(checkoutIdx, !!bonusToResolve);
   }, { score: s });
+  if (newScore === 0) return;
+  resolveBonusAfterDart(bonusToResolve, seg, false);
+  checkAfterDart();
+  prepareBonusAfterDart(checkoutIdx, !!bonusToResolve);
 }
 
 function removeGems(pidx, targetRemoved, cb, opts = {}) {
@@ -1481,7 +1485,8 @@ function applyBonus(bonus) {
     updateScore(bonus.playerIdx);
     flashScoreBonus(bonus.playerIdx, `-${actual}`, 'var(--gold)');
     const targetRemoved = Math.min(TOTAL_BLOCKS, Math.floor(((startScore - p.score) / startScore) * TOTAL_BLOCKS));
-    removeGems(bonus.playerIdx, targetRemoved, () => {}, { bomb: true });
+    // Let the dart's own laser land before the bomb takes over the turret.
+    setBonusTimer(() => removeGems(bonus.playerIdx, targetRemoved, () => {}, { bomb: true }), 450);
     showBonusResult('BOMB HIT', `-${actual}`, 'var(--gold)');
     return;
   }
@@ -1659,7 +1664,7 @@ function restorePreviousTurn() {
   // Keep its events muted until the operator explicitly moves forward, so a
   // stale board state cannot immediately re-apply the dart being corrected.
   seenThrows = 0;
-  turnEnded = snapshot.turnEnded;
+  turnEnded = snapshot.turnEnded;  // true only for a full, bust or finished visit
   checkedOut = snapshot.checkedOut;
   roundCheckedOut = snapshot.roundCheckedOut;
   teamTurnCursor = snapshot.teamTurnCursor;
@@ -1691,6 +1696,12 @@ function settleCurrentVisit() {
   updateScore(cp);
 }
 
+let turnStartedAt = 0;
+// For the End Turn button/key: a late or double tap must not skip the next player.
+function endTurnTooSoon() {
+  return !manualCorrectionActive && performance.now() - turnStartedAt < 1200;
+}
+
 function advanceTurn() {
   holdBoardInputUntilClear();
   if(!gameActive)return;
@@ -1715,7 +1726,7 @@ function advanceTurn() {
     players[cp].memberTurn = nextTurn.memberIdx;
     players[cp].turnStart = players[cp].score;
     players[cp].activeVisitPointsStart = getActiveThrower(players[cp]).totalPoints;
-    darts=[]; seenThrows=0; turnEnded=false;
+    darts=[]; seenThrows=0; turnEnded=false; turnStartedAt=performance.now();
     [0,1,2].forEach(i=>{const s=document.getElementById('dc'+i);if(s){s.querySelector('.dart-slot-val').textContent='—';s.className='dart-slot';}});
     document.getElementById('last-dart-val').textContent='—';
     highlightActive(); updatePanel(); sfxNextLocal();
@@ -1731,7 +1742,7 @@ function advanceTurn() {
     if(roundCheckedOut.length>1){setTimeout(()=>triggerSD(roundCheckedOut.slice()),1500);return;}
     roundCheckedOut=[];
   }
-  cp=next; darts=[]; seenThrows=0; turnEnded=false;
+  cp=next; darts=[]; seenThrows=0; turnEnded=false; turnStartedAt=performance.now();
   players[cp].turnStart=players[cp].score;
   [0,1,2].forEach(i=>{const s=document.getElementById('dc'+i);if(s){s.querySelector('.dart-slot-val').textContent='—';s.className='dart-slot';}});
   document.getElementById('last-dart-val').textContent='—';
@@ -2636,8 +2647,10 @@ async function backFromWinner() {
 
   // Best-effort Neon reversal once the save has settled (avoids racing insert).
   if (sql) {
-    try { await r.savePromise; } catch {}
-    r.players.forEach(s => reverseX01StatNeon(s));
+    let saves;
+    try { saves = await r.savePromise; } catch {}
+    // Results line up with r.players; only reverse stats that actually saved.
+    r.players.forEach((s, i) => { if (saves?.[i]?.value === true) reverseX01StatNeon(s); });
   }
 }
 
@@ -2651,7 +2664,8 @@ function stopCpuAuto() {
   if (nextBtn) nextBtn.style.display = '';
 }
 
-function skipTurn(){turnEnded=true;advanceTurn();}
+// Doesn't set turnEnded: Back Turn must reopen an early-ended visit unlocked.
+function skipTurn(){if(endTurnTooSoon())return;advanceTurn();}
 function quitGame(){
   if(confirm('Quit game?')){
     stopWinMusic();winLocked=false;lastResult=null;
@@ -2763,7 +2777,7 @@ document.addEventListener('keydown',e=>{
     // currently has focus (the cause of phantom S-number darts on space).
     e.preventDefault();
     if(ae && ae.tagName === 'BUTTON' && ae.blur) ae.blur();
-    advanceTurn();
+    if(!endTurnTooSoon())advanceTurn();
     return;
   }
   const n=parseInt(e.key);

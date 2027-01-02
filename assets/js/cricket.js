@@ -230,7 +230,8 @@ async function savePlayerStat(name, flag, won, marksThrown, dartsThrown, isCpu =
           marks = players.marks + ${marksThrown},
           darts = players.darts + ${dartsThrown}
       `;
-    } catch (e) { console.error('Neon DB Error (Players):', e); }
+      return true;
+    } catch (e) { console.error('Neon DB Error (Players):', e); return false; }
   }
 }
 
@@ -320,7 +321,8 @@ function handleWS(data){
     return;
   }
 
-  if(gameActive && !players[currentPlayer].isCpu){
+  // `advancing` = the 600ms handover: the next player's visit hasn't started yet.
+  if(gameActive && !advancing && !players[currentPlayer].isCpu){
     while(tc > seenThrows && !turnEnded && gameActive && !players[currentPlayer].isCpu){
       throwLog.push(throws[seenThrows]);
       if(missTimer){ clearTimeout(missTimer); missTimer = null; }
@@ -1541,7 +1543,9 @@ function saveState(kind = 'dart') {
     seenThrows,
     turnEnded,
     round,
-    turnsCompleted
+    turnsCompleted,
+    arcadeScore,
+    throws: pendingThrowsToSave.slice()
   });
 }
 
@@ -1573,6 +1577,11 @@ function restoreRecoveryState(last) {
   turnEnded = last.turnEnded;
   round = last.round;
   turnsCompleted = last.turnsCompleted;
+  arcadeScore = last.arcadeScore;
+  // Drops corrected darts from the cloud queue. After Back to Game the earlier
+  // darts were already flushed, but that whole record is deleted, so re-queue
+  // them under the current game id.
+  pendingThrowsToSave = last.throws.map(t => ({ ...t, gameId }));
   last.players.forEach((savedP, i) => {
     const p = players[i];
     p.score = savedP.score;
@@ -1603,7 +1612,7 @@ function toggleKeypadMod(mod) {
 }
 
 function manualDart(num) {
-  if (!gameActive || turnEnded || players[currentPlayer].isCpu) {
+  if (!gameActive || turnEnded || advancing || players[currentPlayer].isCpu) {
     if (keypadMod !== 1) toggleKeypadMod(keypadMod);
     return;
   }
@@ -1985,19 +1994,24 @@ async function backFromWinner() {
     if (wName && gameSession.wins[wName]) gameSession.wins[wName] = Math.max(0, gameSession.wins[wName] - 1);
   }
 
+  // Corrected game records under a fresh id (set before the undo, which
+  // re-queues the earlier throws under it).
+  const oldGameId = r.gameId;
+  gameId = crypto.randomUUID();
+
   // Back into the live game; undo the winning dart (single pop for a human win).
   gameActive = true;
   showScreen('game');
   applyEnhancedGraphics();
   undoLastDart();
 
-  // Corrected game records under a fresh id; best-effort wipe the false one
-  // once its save has settled (avoids racing the in-flight insert).
-  const oldGameId = r.gameId;
-  gameId = crypto.randomUUID();
+  // Best-effort wipe of the false record once its save has settled (avoids
+  // racing the in-flight insert).
   if (sql) {
-    try { await r.savePromise; } catch {}
-    r.players.forEach(s => reverseStatNeon(s));
+    let saves;
+    try { saves = await r.savePromise; } catch {}
+    // Results line up with r.players; only reverse stats that actually saved.
+    r.players.forEach((s, i) => { if (saves?.[i]?.value === true) reverseStatNeon(s); });
     reverseGameInNeon(oldGameId);
   }
 }
@@ -2396,6 +2410,7 @@ document.addEventListener('keydown', e => {
     endTurnTap();
     return;
   }
+  if(advancing) return;  // no darts during the handover
   // FIX: removed unused numMap declaration that was here
   if(e.key==='q') registerDart({name:'T20',number:20,multiplier:3,bed:'Triple'});
   else if(e.key==='w') registerDart({name:'S20',number:20,multiplier:1,bed:'SingleOuter'});

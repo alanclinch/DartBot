@@ -126,7 +126,8 @@ async function saveX01Stat(name, flag, won, points, darts, isCpu = false) {
           sink_wins  = COALESCE(players.sink_wins,0)  + ${won?1:0},
           sink_points= COALESCE(players.sink_points,0) + ${points},
           sink_darts = COALESCE(players.sink_darts,0)  + ${darts}`;
-    } catch(e) { console.error('Neon X01 error:', e); }
+      return true;
+    } catch(e) { console.error('Neon X01 error:', e); return false; }
   }
 }
 
@@ -2102,8 +2103,10 @@ async function backFromWinner() {
 
   // Best-effort Neon reversal once the save has settled (avoids racing insert).
   if (sql) {
-    try { await r.savePromise; } catch {}
-    r.players.forEach(s => reverseX01StatNeon(s));
+    let saves;
+    try { saves = await r.savePromise; } catch {}
+    // Results line up with r.players; only reverse stats that actually saved.
+    r.players.forEach((s, i) => { if (saves?.[i]?.value === true) reverseX01StatNeon(s); });
   }
 }
 
@@ -2117,7 +2120,8 @@ function stopCpuAuto() {
   if (nextBtn) nextBtn.style.display = '';
 }
 
-function skipTurn(){if(endTurnTooSoon())return;turnEnded=true;advanceTurn();}
+// Doesn't set turnEnded: Back Turn must reopen an early-ended visit unlocked.
+function skipTurn(){if(endTurnTooSoon())return;advanceTurn();}
 function quitGame(){
   if(confirm('Quit game?')){
     stopWinMusic();winLocked=false;lastResult=null;

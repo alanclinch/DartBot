@@ -108,8 +108,13 @@ async function loadStatsFromCloud() {
   try {
     const key = atcStatsKey();
     const rows = await sql`SELECT name, flag, games, wins, marks, darts FROM dartbot_atc_stats WHERE variant = ${variant} AND is_cpu IS NOT TRUE ORDER BY name`;
-    const all = {};
-    rows.forEach(r => { all[r.name] = { games: r.games, wins: r.wins, marks: r.marks, darts: r.darts, flag: r.flag }; });
+    // Merge: never drop local-only players, and keep whichever record has more games.
+    let all = {};
+    try { all = JSON.parse(localStorage.getItem(key) || '{}'); } catch {}
+    rows.forEach(r => {
+      if (all[r.name] && all[r.name].games > r.games) return;
+      all[r.name] = { games: r.games, wins: r.wins, marks: r.marks, darts: r.darts, flag: r.flag };
+    });
     localStorage.setItem(key, JSON.stringify(all));
     showStatsModal();
   } catch(e) {
@@ -1132,6 +1137,9 @@ function goToWinner() {
 
   renderSessionScore();
   renderPlayerList();
+  // Nothing to correct after a bot-only game (undo only lands on human darts).
+  document.getElementById('correct-dart-btn').style.display =
+    stateHistory.some(s => s.kind !== 'turn' && !players[s.currentPlayer].isCpu) ? '' : 'none';
   showScreen('winner');
   spawnConfetti();
   if (!_winAudio) {

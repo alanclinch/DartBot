@@ -7,7 +7,7 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚾</text></svg>">
 <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Exo+2:wght@300;400;600;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../assets/css/game.css?v=3">
-<script src="../assets/js/autodarts.js?v=4"></script>
+<script src="../assets/js/autodarts.js?v=5"></script>
 <script src="../assets/js/utils.js?v=4"></script>
 <script src="../assets/js/baseball-bots.js?v=3"></script>
 <link rel="stylesheet" href="../assets/css/baseball.css?v=9">
@@ -241,7 +241,7 @@
 
     <div id="cpu-auto-msg" style="display:none;text-align:center;color:var(--muted);font-family:'Share Tech Mono',monospace;font-size:13px;padding:4px 0;"></div>
     <div class="win-buttons">
-      <button class="win-btn" onclick="backFromWinner()">CORRECT LAST DART</button>
+      <button class="win-btn" id="correct-dart-btn" onclick="backFromWinner()">CORRECT LAST DART</button>
       <button class="win-btn win-btn-primary" id="next-leg-btn" onclick="nextLeg()" style="font-size:18px;padding:20px;">PLAY AGAIN</button>
       <button class="win-btn" id="cpu-stop-btn" onclick="stopCpuAuto()" style="display:none;">STOP AUTO</button>
       <button class="win-btn win-btn-danger" onclick="goToMenu()">MENU</button>
@@ -278,6 +278,6 @@
   <div class="be-main" id="be-main"></div>
   <div class="be-sub" id="be-sub"></div>
 </div>
-<script src="../assets/js/baseball.js?v=9"></script>
+<script src="../assets/js/baseball.js?v=10"></script>
 </body>
 </html>

@@ -1145,6 +1145,9 @@ function goToWinner() {
   setWinnerTheme(winnerIdx);
   renderSessionScore();
   renderPlayerList();
+  // Nothing to correct after a bot-only game (undo only lands on human darts).
+  document.getElementById('correct-dart-btn').style.display =
+    stateHistory.some(s => s.kind !== 'turn' && !players[s.currentPlayer].isCpu) ? '' : 'none';
   showScreen('winner');
   spawnConfetti();
   if (!_winAudio && !testMode && sfxEnabled) {
